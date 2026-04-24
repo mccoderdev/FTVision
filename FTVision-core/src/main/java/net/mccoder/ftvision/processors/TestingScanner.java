@@ -18,6 +18,11 @@
 
 package net.mccoder.ftvision.processors;
 
+import static org.firstinspires.ftc.robotcore.external.BlocksOpModeCompanion.hardwareMap;
+
+import android.content.res.AssetFileDescriptor;
+import android.content.res.AssetManager;
+
 import org.opencv.core.Core;
 import org.opencv.core.CvType;
 import org.opencv.core.Mat;
@@ -28,11 +33,22 @@ import org.opencv.core.Scalar;
 import org.opencv.core.Size;
 import org.opencv.imgproc.Imgproc;
 import org.openftc.easyopencv.OpenCvPipeline;
+import org.tensorflow.lite.Interpreter;
 
+import java.io.FileInputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.MappedByteBuffer;
+import java.nio.channels.FileChannel;
 import java.util.ArrayList;
 import java.util.List;
 
 public class TestingScanner extends OpenCvPipeline {
+
+    public static final int MODEL_MASK_SIZE = 80;
+    private Interpreter model;
+    private ByteBuffer inputBuffer;
+    private float[][] output = new float[1][4];
 
     private int rows;
     private int cols;
@@ -41,6 +57,29 @@ public class TestingScanner extends OpenCvPipeline {
 
     @Override
     public void init(Mat image) {
+        // load the model
+        try {
+            AssetManager assetManager = hardwareMap.appContext.getAssets();
+            AssetFileDescriptor fileDescriptor = assetManager.openFd("model.tflite");
+
+            FileInputStream inputStream = new FileInputStream(fileDescriptor.getFileDescriptor());
+            FileChannel fileChannel = inputStream.getChannel();
+
+            long startOffset = fileDescriptor.getStartOffset();
+            long declaredLength = fileDescriptor.getDeclaredLength();
+
+            MappedByteBuffer modelBuffer = fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength);
+
+            model = new Interpreter(modelBuffer);
+
+            // Allocate input buffer (int8 model → 1 byte per pixel)
+            inputBuffer = ByteBuffer.allocateDirect(MODEL_MASK_SIZE * MODEL_MASK_SIZE);
+            inputBuffer.order(ByteOrder.nativeOrder());
+
+        } catch (Exception exception) {
+            throw new RuntimeException("Failed to find model: " + exception);
+        }
+
         rows = image.rows();
         cols = image.cols();
 
@@ -90,10 +129,10 @@ public class TestingScanner extends OpenCvPipeline {
                     2
             );
 
-            processRegion(imageROI, maskROI);
+            return processRegion(imageROI, maskROI);
         }
 
-        return output;
+        return purpleMask;
     }
 
     // processing functions
@@ -113,7 +152,7 @@ public class TestingScanner extends OpenCvPipeline {
     Mat processRegion_markers = new Mat();
     Mat processRegion_tempMask = new Mat();
 
-    private void processRegion(Mat region, Mat mask) {
+    private Mat processRegion(Mat region, Mat mask) {
         // we already have the mask, so we don't need to isolate it!
 
         // run edge detection
@@ -165,6 +204,37 @@ public class TestingScanner extends OpenCvPipeline {
         Imgproc.watershed(processRegion_gradientColor, processRegion_markers);
 
         // TODO: do something with `processRegion_markers`
+        return overlayMarkers(region, processRegion_markers);
+    }
+
+    public static Mat overlayMarkers(Mat image, Mat markers) {
+        Mat overlay = image.clone();
+
+        // Find max label
+        Core.MinMaxLocResult mm = Core.minMaxLoc(markers);
+        int maxLabel = (int) mm.maxVal;
+
+        // Temporary mask
+        Mat mask = new Mat(markers.size(), CvType.CV_8UC1);
+
+        for (int label = 2; label <= maxLabel; label++) {
+
+            // mask = (markers == label)
+            Core.compare(markers, new Scalar(label), mask, Core.CMP_EQ);
+
+            // Choose alternating colors
+            Scalar c = (label % 2 == 0)
+                    ? new Scalar(0, 0, 255)   // red
+                    : new Scalar(0, 255, 0);  // green
+
+            // Create a solid color image
+            Mat color = new Mat(image.size(), image.type(), c);
+
+            // Blend only where mask == 255
+            color.copyTo(overlay, mask);  // fast masked copy
+        }
+
+        return overlay;
     }
 
     // helper functions
