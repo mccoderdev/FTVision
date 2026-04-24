@@ -22,7 +22,8 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import net.mccoder.ftvision.processors.CoreScanner;
-import net.mccoder.ftvision.processors.TestingScanner;
+import net.mccoder.ftvision.processors.MLScanner;
+import net.mccoder.ftvision.processors.SobelScanner;
 
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
 import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.ExposureControl;
@@ -38,13 +39,8 @@ import java.util.concurrent.TimeUnit;
 @TeleOp(name = "TestingOpmode", group = "Linear OpMode")
 public class TestingOpmode extends LinearOpMode {
 
-    VisionPortal visionPortal;
-    CoreScanner coreScanner;
-
     @Override
     public void runOpMode() {
-        coreScanner = new CoreScanner();
-
         int cameraMonitorViewId = hardwareMap.appContext
                 .getResources()
                 .getIdentifier("cameraMonitorViewId", "id", hardwareMap.appContext.getPackageName());
@@ -53,7 +49,7 @@ public class TestingOpmode extends LinearOpMode {
                 .createWebcam(
                         hardwareMap.get(WebcamName.class, "Webcam 1"), cameraMonitorViewId);
 
-        camera.setPipeline(new TestingScanner());
+        camera.setPipeline(new MLScanner(hardwareMap, telemetry));
 
         camera.openCameraDeviceAsync(new OpenCvCamera.AsyncCameraOpenListener()
         {
