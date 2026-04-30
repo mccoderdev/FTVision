@@ -28,4 +28,6 @@ android {
 dependencies {
     implementation project(':FtcRobotController')
     implementation project(':FTVision-core')
+
+    testImplementation "junit:junit:4.13.2"
 }

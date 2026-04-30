@@ -21,14 +21,18 @@ package org.firstinspires.ftc.teamcode;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
+import net.mccoder.ftvision.processors.ColorScanner;
 import net.mccoder.ftvision.processors.CoreScanner;
 import net.mccoder.ftvision.processors.MLScanner;
 import net.mccoder.ftvision.processors.SobelScanner;
+import net.mccoder.ftvision.transform.Transformer;
+import net.mccoder.ftvision.transform.Vec2;
 
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
 import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.ExposureControl;
 import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.GainControl;
 import org.firstinspires.ftc.vision.VisionPortal;
+import org.opencv.core.Point;
 import org.openftc.easyopencv.OpenCvCamera;
 import org.openftc.easyopencv.OpenCvCameraFactory;
 import org.openftc.easyopencv.OpenCvCameraRotation;
@@ -49,7 +53,21 @@ public class TestingOpmode extends LinearOpMode {
                 .createWebcam(
                         hardwareMap.get(WebcamName.class, "Webcam 1"), cameraMonitorViewId);
 
-        camera.setPipeline(new MLScanner(hardwareMap, telemetry));
+        //camera.setPipeline(new MLScanner(hardwareMap, telemetry));
+        Transformer transformer = new Transformer(
+            320,
+            240,
+            60,
+            45,
+            39.0,
+            0.0f,
+            0.0f,
+            0.0f,
+            0.0f,
+            0.0f
+        );
+        ColorScanner scanner = new ColorScanner();
+        camera.setPipeline(scanner);
 
         camera.openCameraDeviceAsync(new OpenCvCamera.AsyncCameraOpenListener()
         {
@@ -58,7 +76,7 @@ public class TestingOpmode extends LinearOpMode {
             {
                 ExposureControl exposureControl = camera.getExposureControl();
                 exposureControl.setMode(ExposureControl.Mode.Manual);
-                exposureControl.setExposure(30000, TimeUnit.MICROSECONDS);
+                exposureControl.setExposure(120000, TimeUnit.MICROSECONDS);
 
                 GainControl gainControl = camera.getGainControl();
                 gainControl.setGain(30);
@@ -74,9 +92,28 @@ public class TestingOpmode extends LinearOpMode {
         });
 
         waitForStart();
+        scanner.canDetect = true;
 
         while (opModeIsActive()) {
-            sleep(100);
+            if (scanner.canPredictLocation()) {
+                // ask for the prediction
+                Point prediction =  scanner.predictLocation(telemetry, 60);
+                telemetry.addData("Prediction", prediction);
+
+                Vec2 position = transformer.calculatePosition(
+                    new Vec2(prediction.x, prediction.y),
+                    0.0f,
+                    0.0f,
+                    0.0f
+                );
+
+                telemetry.addData("Predicted Location", position);
+            } else {
+                telemetry.addLine("Cannot make prediction...");
+            }
+
+            telemetry.update();
+            //sleep(100);
         }
 
         /*VisionPortal.Builder builder = new VisionPortal.Builder();
