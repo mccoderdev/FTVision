@@ -31,7 +31,6 @@ import org.opencv.imgproc.Imgproc;
 import org.openftc.easyopencv.OpenCvPipeline;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 public class ColorScanner extends OpenCvPipeline {
@@ -52,6 +51,16 @@ public class ColorScanner extends OpenCvPipeline {
 
     public boolean canDetect = false;
 
+    final int minXPosition;
+    final int minYPosition;
+
+    public Point detection;
+
+    public ColorScanner(int minXPosition, int minYPosition) {
+        this.minXPosition = minXPosition;
+        this.minYPosition = minYPosition;
+    }
+
     @Override
     public void init(Mat image) {
         rows = image.rows();
@@ -66,8 +75,6 @@ public class ColorScanner extends OpenCvPipeline {
     public Mat processFrame(Mat input) {
         isolatePurple(input);
         fillMask(purpleMask);
-
-        if (!canDetect) return purpleMask;
 
         Imgproc.dilate(purpleMask, purpleMask, dilate_kernel);
 
@@ -101,23 +108,28 @@ public class ColorScanner extends OpenCvPipeline {
         // if we get any points, we see a ball!
         detectsBall = !points.isEmpty();
 
-        if (!canPredictLocation() && detectsBall && System.currentTimeMillis() - lastDetectionTime > 10) {
+        //if (!canPredictVelocity() && detectsBall && System.currentTimeMillis() - lastDetectionTime > 5) {
             Point leftPoint = new Point(10000, 10000);
             for (Point p : points) {
-                if (p.x < leftPoint.x) {
+                if (p.x < leftPoint.x && p.x < minXPosition && p.y > minYPosition) {
                     leftPoint = p;
                 }
             }
 
             if (leftPoint.x != 10000 && leftPoint.y != 10000) {
-                detectedPoints.add(leftPoint);
-                lastDetectionTime = System.currentTimeMillis();
+                detection = leftPoint;
+                //detectedPoints.add(leftPoint);
+                //lastDetectionTime = System.currentTimeMillis();
             }
-        }
+        //}
 
         //Point point = new Point(10000, 10000);
         for (Point p : points) {
-            Imgproc.circle(output, p, 10, new Scalar(255, 0, 0), -1);
+            if (p.x < minXPosition && p.y > minYPosition) {
+                Imgproc.circle(output, p, 10, new Scalar(255, 0, 0), -1);
+            } else {
+                Imgproc.circle(output, p, 10, new Scalar(0, 255, 0), -1);
+            }
 
             /*if (p.x < point.x) {
                 point = p;
@@ -138,14 +150,14 @@ public class ColorScanner extends OpenCvPipeline {
         return output;
     }
 
-    public boolean canPredictLocation() {
+    public boolean canPredictVelocity() {
         // we need twenty points to get an accurate velocity
         return canDetect && detectedPoints.size() >= 5;
     }
 
-    public Point predictLocation(Telemetry telemetry, int milliseconds) {
+    public LocationWithVelocity predictVelocityAndLocation(int milliseconds) {
         //if (predictedLocation != null) return predictedLocation;
-        if (!canPredictLocation()) return null; // don't call this early :)
+        if (!canPredictVelocity()) return null; // don't call this early :)
 
         List<Double> velocitiesX = new ArrayList<>();
         List<Double> velocitiesY = new ArrayList<>();
@@ -161,17 +173,17 @@ public class ColorScanner extends OpenCvPipeline {
         int velocityX = velocitiesX.stream().mapToInt(Double::intValue).sum() / velocitiesX.size();
         int velocityY = velocitiesY.stream().mapToInt(Double::intValue).sum() / velocitiesY.size();
 
-        telemetry.addData("Velocity X", velocityX);
-        telemetry.addData("Velocity Y", velocityY);
+        //telemetry.addData("Velocity X", velocityX);
+        //telemetry.addData("Velocity Y", velocityY);
 
         // last position
         Point lastPoint = detectedPoints.get(detectedPoints.size() - 1);
 
         predictedLocation =  new Point(
-            lastPoint.x + (velocityX * ((double) milliseconds / 10)),
-            lastPoint.y + (velocityY * ((double) milliseconds / 10))
+            lastPoint.x + (velocityX * ((double) milliseconds / 5)),
+            lastPoint.y + (velocityY * ((double) milliseconds / 5))
         );
-        return predictedLocation;
+        return new LocationWithVelocity(velocityX, velocityY, predictedLocation);
     }
 
     // masking code
