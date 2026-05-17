@@ -18,13 +18,12 @@
 
 package net.mccoder.ftvision.processors;
 
-import org.firstinspires.ftc.robotcore.external.Telemetry;
+import net.mccoder.ftvision.transform.Vec2;
+
 import org.opencv.core.Core;
 import org.opencv.core.CvType;
 import org.opencv.core.Mat;
-import org.opencv.core.MatOfPoint;
 import org.opencv.core.Point;
-import org.opencv.core.Rect;
 import org.opencv.core.Scalar;
 import org.opencv.core.Size;
 import org.opencv.imgproc.Imgproc;
@@ -35,30 +34,32 @@ import java.util.List;
 
 public class ColorScanner extends OpenCvPipeline {
 
+    // image size
     private int rows;
     private int cols;
+    public ScanDirection scanDirection;
 
+    // working variables
     private Mat purpleMask;
 
-    @Deprecated
-    public Point firstBall = null;
+    public ColorDetection detection;
 
-    public boolean detectsBall = false;
-    private List<Point> detectedPoints = new ArrayList<>();
+    // debugging
+    /// This variable enables features that may lag the pipeline during competition.
+    /// If you plan to record a video, this must be enabled.
+    public boolean isDebug = false;
 
-    private long lastDetectionTime = 0;
-    private Point predictedLocation = null;
+    Mat __debug_box1;
+    Mat __debug_box2;
+    Mat __debug_box3;
+    Mat __debug_box4;
+    Mat __debug_row1;
+    Mat __debug_row2;
+    Mat __debug_output;
+    Mat frame_output;
 
-    public boolean canDetect = false;
-
-    final int minXPosition;
-    final int minYPosition;
-
-    public Point detection;
-
-    public ColorScanner(int minXPosition, int minYPosition) {
-        this.minXPosition = minXPosition;
-        this.minYPosition = minYPosition;
+    public ColorScanner(ScanDirection scanDirection) {
+        this.scanDirection = scanDirection;
     }
 
     @Override
@@ -67,123 +68,128 @@ public class ColorScanner extends OpenCvPipeline {
         cols = image.cols();
 
         purpleMask = Mat.zeros(rows, cols, CvType.CV_8UC1);
+
+        __debug_box1 = new Mat(rows, cols, CvType.CV_8UC3);
+        __debug_box2 = new Mat(rows, cols, CvType.CV_8UC3);
+        __debug_box3 = new Mat(rows, cols, CvType.CV_8UC3);
+        __debug_box4 = new Mat(rows, cols, CvType.CV_8UC3);
+
+        __debug_row1 = new Mat(rows, cols * 2, CvType.CV_8UC3);
+        __debug_row2 = new Mat(rows, cols * 2, CvType.CV_8UC3);
+
+        __debug_output = new Mat(rows * 2, cols * 2, CvType.CV_8UC3);
+        frame_output = new Mat(rows, cols, CvType.CV_8UC3);
     }
 
     Mat dilate_kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, new Size(18, 18));
 
     @Override
     public Mat processFrame(Mat input) {
-        isolatePurple(input);
+        long time = System.currentTimeMillis();
+
+        isolateArtifacts(input);
         fillMask(purpleMask);
 
+        // fill in any holes that could mess up our scanner
         Imgproc.dilate(purpleMask, purpleMask, dilate_kernel);
 
-        List<MatOfPoint> contours = new ArrayList<>();
-        Imgproc.findContours(
-                purpleMask,
-                contours,
-                new Mat(),
-                Imgproc.RETR_EXTERNAL,
-                Imgproc.CHAIN_APPROX_SIMPLE
-        );
+        // get left-most pixel
+        Vec2 point = findPixel(purpleMask);
+        detection = new ColorDetection(point, time);
 
-        Mat output = new Mat();
-        input.copyTo(output);
-        //Imgproc.cvtColor(output, output, Imgproc.COLOR_GRAY2BGR);
+        if (isDebug) {
+            // debug only
 
-        List<Point> points = new ArrayList<>();
+            // strip the alpha channel, we don't care about that
+            Imgproc.cvtColor(input, __debug_box1, Imgproc.COLOR_BGRA2BGR);
+            __debug_box1.copyTo(__debug_box2);
 
-        // process each blob separately
-        for (MatOfPoint contour : contours) {
-            // skip very small contours that can't be a ball
-            if (contour.size().area() < 10) {
-                continue;
+            Imgproc.cvtColor(purpleMask, __debug_box3, Imgproc.COLOR_GRAY2BGR);
+            Imgproc.cvtColor(purpleMask, __debug_box4, Imgproc.COLOR_GRAY2BGR);
+
+            if (point != null) {
+                Imgproc.circle(__debug_box2, new Point(point.x, point.y), 3, new Scalar(255, 0, 0), -1);
+                Imgproc.circle(__debug_box4, new Point(point.x, point.y), 3, new Scalar(255, 0, 0), -1);
             }
 
-            Rect region = Imgproc.boundingRect(contour);
+            // make final picture
+            Core.hconcat(List.of(__debug_box1, __debug_box2), __debug_row1);
+            Core.hconcat(List.of(__debug_box3, __debug_box4), __debug_row2);
+            Core.vconcat(List.of(__debug_row1, __debug_row2), __debug_output);
 
-            points.add(new Point(region.x, region.y + ((double) region.height / 2)));
+            Imgproc.resize(__debug_output, frame_output, new Size(cols, rows));
+        } else {
+            // small visualization
+            input.copyTo(frame_output);
+
+            if (point != null) {
+                Imgproc.circle(frame_output, new Point(point.x, point.y), 3, new Scalar(255, 0, 0), -1);
+            }
         }
 
-        // if we get any points, we see a ball!
-        detectsBall = !points.isEmpty();
+        return frame_output;
 
-        //if (!canPredictVelocity() && detectsBall && System.currentTimeMillis() - lastDetectionTime > 5) {
-            Point leftPoint = new Point(10000, 10000);
-            for (Point p : points) {
-                if (p.x < leftPoint.x && p.x < minXPosition && p.y > minYPosition) {
-                    leftPoint = p;
+        /*Mat output = new Mat();
+        input.copyTo(output);
+
+        if (point != null) {
+            Imgproc.circle(output, new Point(point.x, point.y), 3, new Scalar(255, 0, 0), -1);
+        }
+
+        return output;*/
+    }
+
+    // scanning code
+    public Vec2 findPixel(Mat mask) {
+        switch (scanDirection) {
+            case Left:
+                return findLeftMost(mask);
+            case Right:
+                return findRightMost(mask);
+        }
+
+        // we should never get here!
+        return null;
+    }
+
+    public Vec2 findLeftMost(Mat mask) {
+        // get entire image once
+        byte[] buffer = new byte[rows * cols];
+        mask.get(0, 0, buffer);
+
+        // scan columns first
+        for (int x = 0; x < cols; x++) {
+            // scan rows next
+            for (int y = 0; y < rows; y++) {
+                int idx = y * cols + x;
+
+                if ((buffer[idx] & 0xFF) != 0) {
+                    return new Vec2(x, y);
                 }
             }
-
-            if (leftPoint.x != 10000 && leftPoint.y != 10000) {
-                detection = leftPoint;
-                //detectedPoints.add(leftPoint);
-                //lastDetectionTime = System.currentTimeMillis();
-            }
-        //}
-
-        //Point point = new Point(10000, 10000);
-        for (Point p : points) {
-            if (p.x < minXPosition && p.y > minYPosition) {
-                Imgproc.circle(output, p, 10, new Scalar(255, 0, 0), -1);
-            } else {
-                Imgproc.circle(output, p, 10, new Scalar(0, 255, 0), -1);
-            }
-
-            /*if (p.x < point.x) {
-                point = p;
-            }*/
         }
 
-        /*if (point.x != 10000 && point.y != 10000) {
-            //Imgproc.circle(output, point, 10, new Scalar(255, 0, 0), -1);
-            firstBall = point;
-        } else {
-            firstBall = null;
-        }*/
-
-        if (predictedLocation != null) {
-            Imgproc.circle(output, predictedLocation, 20, new Scalar(255, 255, 0), -1);
-        }
-
-        return output;
+        return null; // no white pixel found
     }
 
-    public boolean canPredictVelocity() {
-        // we need twenty points to get an accurate velocity
-        return canDetect && detectedPoints.size() >= 5;
-    }
+    public Vec2 findRightMost(Mat mask) {
+        // get entire image once
+        byte[] buffer = new byte[rows * cols];
+        mask.get(0, 0, buffer);
 
-    public LocationWithVelocity predictVelocityAndLocation(int milliseconds) {
-        //if (predictedLocation != null) return predictedLocation;
-        if (!canPredictVelocity()) return null; // don't call this early :)
+        // scan columns first
+        for (int x = cols - 1; x >= 0; x--) {
+            // scan rows next
+            for (int y = 0; y < rows; y++) {
+                int idx = y * cols + x;
 
-        List<Double> velocitiesX = new ArrayList<>();
-        List<Double> velocitiesY = new ArrayList<>();
-
-        for (int index = 1; index < detectedPoints.size(); index++) {
-            Point previous = detectedPoints.get(index - 1);
-            Point current = detectedPoints.get(index);
-
-            velocitiesX.add(current.x - previous.x);
-            velocitiesY.add(current.y - previous.y);
+                if ((buffer[idx] & 0xFF) != 0) {
+                    return new Vec2(x, y);
+                }
+            }
         }
 
-        int velocityX = velocitiesX.stream().mapToInt(Double::intValue).sum() / velocitiesX.size();
-        int velocityY = velocitiesY.stream().mapToInt(Double::intValue).sum() / velocitiesY.size();
-
-        //telemetry.addData("Velocity X", velocityX);
-        //telemetry.addData("Velocity Y", velocityY);
-
-        // last position
-        Point lastPoint = detectedPoints.get(detectedPoints.size() - 1);
-
-        predictedLocation =  new Point(
-            lastPoint.x + (velocityX * ((double) milliseconds / 5)),
-            lastPoint.y + (velocityY * ((double) milliseconds / 5))
-        );
-        return new LocationWithVelocity(velocityX, velocityY, predictedLocation);
+        return null; // no white pixel found
     }
 
     // masking code
@@ -202,25 +208,24 @@ public class ColorScanner extends OpenCvPipeline {
         return 255;
     }
 
-    Mat isolatePurple_hsv = new Mat();
-    List<Mat> isolatePurple_hsvCh = new ArrayList<>(3);
-    Mat isolatePurple_kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, new Size(3, 3));
+    Mat isolateArtifacts_hsv = new Mat();
+    List<Mat> isolateArtifacts_theeCh = new ArrayList<>(3);
+    Mat isolateArtifacts_kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, new Size(3, 3));
 
-    private void isolatePurple(Mat img) {
+    private void isolateArtifacts(Mat img) {
         // Convert to HSV
-        Imgproc.cvtColor(img, isolatePurple_hsv, Imgproc.COLOR_BGR2HSV);
+        Imgproc.cvtColor(img, isolateArtifacts_hsv, Imgproc.COLOR_BGR2HSV);
 
         // Split HSV
-
-        Core.split(isolatePurple_hsv, isolatePurple_hsvCh);
+        Core.split(isolateArtifacts_hsv, isolateArtifacts_theeCh);
 
         byte[] H = new byte[rows * cols];
         byte[] S = new byte[rows * cols];
         byte[] V = new byte[rows * cols];
 
-        isolatePurple_hsvCh.get(0).get(0, 0, H);
-        isolatePurple_hsvCh.get(1).get(0, 0, S);
-        isolatePurple_hsvCh.get(2).get(0, 0, V);
+        isolateArtifacts_theeCh.get(0).get(0, 0, H);
+        isolateArtifacts_theeCh.get(1).get(0, 0, S);
+        isolateArtifacts_theeCh.get(2).get(0, 0, V);
 
         // Split BGR
         List<Mat> bgr = new ArrayList<>(3);
@@ -249,19 +254,28 @@ public class ColorScanner extends OpenCvPipeline {
             int g = G[i] & 0xFF;
             int r = R[i] & 0xFF;
 
-            boolean hueOk = (h >= 90 && h <= 160);
-            boolean satOk = s >= satThresh;
-            boolean valOk = v >= valThresh;
-            boolean rbOk = (r >= g + 18) && (b >= g + 18);
+            // purple
+            boolean purpleHueOk = (h >= 90 && h <= 160);
+            boolean purpleSatOk = s >= satThresh;
+            boolean purpleValOk = v >= valThresh;
+            boolean purpleRbOk  = (r >= g + 18) && (b >= g + 18);
+            boolean isPurple = purpleHueOk && purpleSatOk && purpleValOk && purpleRbOk;
 
-            if (hueOk && satOk && valOk && rbOk) {
+            // green
+            boolean greenHueOkay = (h >= 45 && h <= 90);
+            boolean greenSatOkay = s >= 80;
+            boolean greenValOkay = v >= 50;
+            boolean greenRbOkay  = (g > r + 20) && (g > b + 20);
+            boolean isGreen = greenHueOkay && greenSatOkay && greenValOkay && greenRbOkay;
+
+            if (isPurple || isGreen) {
                 out[i] = (byte) 255;
             }
         }
 
         purpleMask.put(0, 0, out);
 
-        Imgproc.morphologyEx(purpleMask, purpleMask, Imgproc.MORPH_OPEN, isolatePurple_kernel);
+        Imgproc.morphologyEx(purpleMask, purpleMask, Imgproc.MORPH_OPEN, isolateArtifacts_kernel);
     }
 
     private void fillMask(Mat mask) {
@@ -305,52 +319,4 @@ public class ColorScanner extends OpenCvPipeline {
         // Combine original mask with inverted flood to fill holes
         Core.bitwise_or(mask, floodInv, mask);
     }
-
-    /*Mat _fillMaskHoles_inverted = new Mat();
-    Mat _fillMaskHoles_labels = new Mat();
-    Mat _fillMaskHoles_stats = new Mat();
-    Mat _fillMaskHoles_centroids = new Mat();
-
-    private void _fillMaskHoles(Mat mask) {
-        // invert the mask
-        Core.bitwise_not(mask, _fillMaskHoles_inverted);
-
-        // label connected components in the new inverted mask
-        int numLabels = Imgproc.connectedComponentsWithStats(
-            _fillMaskHoles_inverted,        // input binary image (8UC1)
-            _fillMaskHoles_labels,     // output label matrix (32S)
-            _fillMaskHoles_stats,      // output stats matrix
-            _fillMaskHoles_centroids,  // output centroids matrix
-            8           // connectivity
-        );
-
-        // fill holes
-        int height = mask.height();
-        int width = mask.width();
-
-        for (int i = 1; i < numLabels; i++) {  // skip background label 0
-            int x = (int) _fillMaskHoles_stats.get(i, Imgproc.CC_STAT_LEFT)[0];
-            int y = (int) _fillMaskHoles_stats.get(i, Imgproc.CC_STAT_TOP)[0];
-            int wi = (int) _fillMaskHoles_stats.get(i, Imgproc.CC_STAT_WIDTH)[0];
-            int hi = (int) _fillMaskHoles_stats.get(i, Imgproc.CC_STAT_HEIGHT)[0];
-            int area = (int) _fillMaskHoles_stats.get(i, Imgproc.CC_STAT_AREA)[0];
-
-            boolean touchesBorder =
-                    (x == 0) ||
-                            (y == 0) ||
-                            (x + wi == width) ||
-                            (y + hi == height);
-
-            if (!touchesBorder) {
-                // Fill all pixels where labels == i
-                for (int row = 0; row < height; row++) {
-                    for (int col = 0; col < width; col++) {
-                        if ((int) _fillMaskHoles_labels.get(row, col)[0] == i) {
-                            mask.put(row, col, 255);
-                        }
-                    }
-                }
-            }
-        }
-    }*/
 }

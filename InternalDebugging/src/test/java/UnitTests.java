@@ -16,7 +16,6 @@
  *
  */
 
-import net.mccoder.ftvision.transform.Transformer;
 import net.mccoder.ftvision.transform.Vec2;
 
 import org.junit.Test;
